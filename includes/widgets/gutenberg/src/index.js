@@ -1,3 +1,4 @@
+import { createElement } from "@wordpress/element";
 import "./attributes/sidebar";
 import "./attributes/post-sidebar";
 import "./attributes/customize-sidebar";
@@ -11,7 +12,7 @@ function addWidgetOptionAttributes(settings, name) {
   let isWpCustomizer = typeof wp.customize !== "undefined";
 
   //add here the blocks that are serversiderender
-  const originalRenderCallback = settings.edit;
+  const OriginalEdit = settings.edit;
   settings.edit = function (props) {
     // Modify or extend the props.attributes here
     if (name == "luckywp/tableofcontents") {
@@ -62,12 +63,7 @@ function addWidgetOptionAttributes(settings, name) {
       props.attributes.dateUpdated = "";
     }
 
-    try {
-      // Now, call the original render callback with the modified props
-      return originalRenderCallback(props);
-    } catch (error) {
-      return new originalRenderCallback(props);
-    }
+    return createElement(OriginalEdit, props);
   };
 
   if (name == "luckywp/tableofcontents") {
