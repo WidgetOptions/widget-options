@@ -68,11 +68,72 @@ if (!function_exists('widgetopts_siteorigin_panels_data')) {
     }
 }
 
+// SiteOrigin rebuilds edited widget instances from the form. Restore legacy
+// logic from the saved layout after that step, before the metadata write.
+add_filter('siteorigin_panels_data_pre_save', 'widgetopts_siteorigin_restore_saved_logic', 10, 3);
+function widgetopts_siteorigin_restore_saved_logic($layout, $post, $post_id) {
+    if (!$post_id || !current_user_can('edit_post', $post_id)) {
+        return $layout;
+    }
+    $saved = widgetopts_get_saved_builder_layout($post_id, 'panels_data');
+    widgetopts_siteorigin_restore_widget_logic($layout, $saved);
+    return $layout;
+}
+
+// A duplicated or missing ID cannot identify the original widget.
+function widgetopts_siteorigin_widget_indexes(array $widgets) {
+    $indexes = array();
+    foreach ($widgets as $index => $widget) {
+        $id = $widget['panels_info']['widget_id'] ?? null;
+        if ((is_string($id) || is_int($id)) && !empty($id)) {
+            $indexes[$id] = array_key_exists($id, $indexes) ? null : $index;
+        }
+    }
+    return $indexes;
+}
+
+function widgetopts_siteorigin_restore_widget_logic(&$layout, $saved, $depth = 0) {
+    if ($depth > 32 || !is_array($layout['widgets'] ?? null)) {
+        return;
+    }
+    $saved = is_string($saved) ? json_decode($saved, true) : $saved;
+    if (empty($saved['widgets']) || !is_array($saved['widgets'])) {
+        return;
+    }
+
+    $saved_indexes = widgetopts_siteorigin_widget_indexes($saved['widgets']);
+    foreach (widgetopts_siteorigin_widget_indexes($layout['widgets']) as $id => $index) {
+        if ($index === null || !isset($saved_indexes[$id])) {
+            continue;
+        }
+
+        $old = $saved['widgets'][$saved_indexes[$id]];
+        $widget = &$layout['widgets'][$index];
+        $class_name = $widget['panels_info']['class'] ?? '';
+        if (!is_string($class_name) || $class_name === '' || $class_name !== ($old['panels_info']['class'] ?? '')
+            || $widget['panels_info']['widget_id'] !== $old['panels_info']['widget_id']) {
+            unset($widget);
+            continue;
+        }
+
+        $logic = $old['extended_widget_opts']['class']['logic'] ?? '';
+        $class = $widget['extended_widget_opts']['class'] ?? array();
+        if (is_string($logic) && $logic !== '' && is_array($widget['extended_widget_opts'] ?? null) && is_array($class)
+            && empty($old['extended_widget_opts']['class']['logic_snippet_id'])
+            && ($class['logic'] ?? '') === '' && empty($class['logic_cleared']) && empty($class['logic_snippet_id'])) {
+            $widget['extended_widget_opts']['class']['logic'] = $logic;
+        }
+
+        if (is_array($widget['panels_data'] ?? null)) {
+            widgetopts_siteorigin_restore_widget_logic($widget['panels_data'], $old['panels_data'] ?? null, $depth + 1);
+        }
+        unset($widget);
+    }
+}
+
 /**
- * Protect legacy display logic from modification/injection on SiteOrigin save.
- * Intercepts panels_data meta save, restores old logic values from DB.
- * Applies to both updates and new metadata additions. Rejects attempts by
- * non-administrators to inject class.logic instead of silently modifying it.
+ * Clear obsolete legacy fields during administrator saves and migration.
+ * The common builder metadata filter protects writes from other users.
  *
  * @since 5.1
  */
@@ -83,28 +144,11 @@ if (!function_exists('widgetopts_siteorigin_protect_logic_on_save')) {
         if ($meta_key !== 'panels_data') return $check;
 
         static $processing = false;
-        if ($processing) return $check;
-
-        // No early-return when old data / old logic set is empty: that would
-        // let a contributor smuggle class.logic through the first save.
-        $old_data      = get_post_meta($object_id, 'panels_data', true);
-        $old_logic_set = array();
-        if (is_array($old_data) && !empty($old_data['widgets']) && is_array($old_data['widgets'])) {
-            foreach ($old_data['widgets'] as $widget) {
-                if (isset($widget['extended_widget_opts']['class']['logic'])
-                    && $widget['extended_widget_opts']['class']['logic'] !== '') {
-                    $old_logic_set[] = $widget['extended_widget_opts']['class']['logic'];
-                }
-            }
-        }
+        if ($processing || $check !== null || !current_user_can('manage_options')) return $check;
 
         // Check new data
         $new_data = is_array($meta_value) ? $meta_value : maybe_unserialize($meta_value);
         if (!is_array($new_data) || empty($new_data['widgets'])) return $check;
-
-        // If the current user cannot manage options, treat them as non-administrator
-        // and reject any attempted injection of new class.logic values.
-        $is_admin = function_exists('current_user_can') && current_user_can('manage_options');
 
         $modified = false;
         foreach ($new_data['widgets'] as &$widget) {
@@ -142,24 +186,6 @@ if (!function_exists('widgetopts_siteorigin_protect_logic_on_save')) {
                 $modified = true;
                 unset($cls);
                 continue;
-            }
-
-            if (!isset($cls['logic'])) {
-                unset($cls);
-                continue;
-            }
-            $val = $cls['logic'];
-            if ($val !== '' && !in_array($val, $old_logic_set, true)) {
-                // Injected value not in old data
-                if (! $is_admin) {
-                    // Reject save attempt from non-administrators: short-circuit
-                    // and do not persist the new panels_data.
-                    return true;
-                }
-
-                // Administrator: strip injected legacy logic (preserve DB integrity)
-                $cls['logic'] = '';
-                $modified = true;
             }
 
             unset($cls);

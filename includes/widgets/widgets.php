@@ -141,7 +141,7 @@ add_action('in_widget_form', 'widgetopts_in_widget_form', 10, 3);
 /*
  * Update Options
  */
-function widgetopts_ajax_update_callback($instance, $new_instance, $old_instance, $this_widget)
+function widgetopts_ajax_update_callback($instance, $new_instance, $old_instance, $this_widget = null)
 {
     global $widget_options;
 
@@ -167,6 +167,17 @@ function widgetopts_ajax_update_callback($instance, $new_instance, $old_instance
                 $options['extended_widget_opts']['class']['link'] = widgetopts_addhttp($options['extended_widget_opts']['class']['link']);
             }
             $instance[$name] = widgetopts_sanitize_array($options['extended_widget_opts']);
+
+            // Keep the widget's own legacy rule only until it is cleared or replaced by a snippet.
+            if (isset($this_widget->id) && $name === 'extended_widget_opts-' . $this_widget->id
+                && is_array($instance[$name]) && empty($instance[$name]['class']['logic_cleared'])
+                && empty($instance[$name]['class']['logic_snippet_id'])
+                && !empty($old_instance[$name]['class']['logic'])) {
+                $class = $instance[$name]['class'] ?? array();
+                $class = is_array($class) ? $class : array();
+                $class['logic'] = $old_instance[$name]['class']['logic'];
+                $instance[$name]['class'] = $class;
+            }
 
             //remove cache
             if (isset($options['extended_widget_opts']['id_base']) && isset($widget_options['cache']) && 'activate' == $widget_options['cache']) {
