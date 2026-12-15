@@ -3,3 +3,9 @@
 .github/
 # JS build dependencies
 node_modules/
+vendor/
+docker
+svn
+wp
+.env
+.DS_Store
