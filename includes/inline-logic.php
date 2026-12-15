@@ -192,7 +192,8 @@ add_filter('rest_request_before_callbacks', function ($response, $handler, $requ
         return $response;
     }
     if (in_array($request->get_method(), array('GET', 'HEAD', 'OPTIONS'), true)
-        && !widgetopts_is_rest_block_renderer_handler($handler)) {
+        && !widgetopts_is_rest_block_renderer_handler($handler)
+        && !$request->is_json_content_type()) {
         return $response;
     }
 
