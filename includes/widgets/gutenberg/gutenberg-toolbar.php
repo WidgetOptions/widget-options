@@ -497,7 +497,7 @@ add_filter('render_block_data', function ($parsed_block) {
 		if (isset($parsed_block['attrs'][$key]['class']['logic'])
 			&& is_string($parsed_block['attrs'][$key]['class']['logic'])
 			&& $parsed_block['attrs'][$key]['class']['logic'] !== '') {
-			$hash = hash('sha256', $parsed_block['attrs'][$key]['class']['logic']);
+			$hash = hash('sha256', "logic\0" . $parsed_block['attrs'][$key]['class']['logic']);
 			if (!isset($allow[$hash])) {
 				$parsed_block['attrs'][$key]['class']['logic'] = '';
 			}
