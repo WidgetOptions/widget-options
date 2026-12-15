@@ -733,10 +733,20 @@ add_filter('rest_request_before_callbacks', function ($response, $handler, $requ
 
     foreach ($params as $key => $value) {
         $changed = false;
+        $builder_meta = array();
+        if ($key === 'meta' && is_array($value)
+            && isset($handler['callback']) && is_array($handler['callback'])
+            && ($handler['callback'][0] ?? null) instanceof WP_REST_Posts_Controller) {
+            $builder_meta = array_filter($value, 'widgetopts_is_builder_layout_meta', ARRAY_FILTER_USE_KEY);
+            $value = array_diff_key($value, $builder_meta);
+        }
         if (!widgetopts_rest_scrub_legacy_logic($value, $changed)) {
             return new WP_Error('widgetopts_immutable_logic',
                 __('Cannot remove inline Display Logic from the request.', 'widget-options'),
                 array('status' => 400));
+        }
+        if ($builder_meta) {
+            $value += $builder_meta;
         }
         if ($changed) {
             $request->set_param($key, $value);
@@ -812,6 +822,8 @@ add_action('save_post', function ($post_id, $post, $update) {
     }
 
 }, 10, 3);
+
+require_once __DIR__ . '/pagebuilders/inline-logic-meta.php';
 
 function widgetopts_safe_eval($expression)
 {
