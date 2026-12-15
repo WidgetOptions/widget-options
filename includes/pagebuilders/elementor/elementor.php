@@ -435,7 +435,7 @@ if (!function_exists('widgetopts_elementor_tab_settings')) {
                         . __('This element uses legacy inline display logic that needs migration.', 'widget-options')
                         . $migration_link
                         . '</p>'
-                        . '<button type="button" class="elementor-button widgetopts-clear-legacy-logic" style="margin-top:8px;padding:5px 15px;background:#dc3545;color:#fff;border:none;border-radius:3px;cursor:pointer;font-size:12px;">' . __('Clear Legacy Logic', 'widget-options') . '</button>'
+                        . (current_user_can('manage_options') ? '<button type="button" class="elementor-button widgetopts-clear-legacy-logic" style="margin-top:8px;padding:5px 15px;background:#dc3545;color:#fff;border:none;border-radius:3px;cursor:pointer;font-size:12px;">' . __('Clear Legacy Logic', 'widget-options') . '</button>' : '')
                         . '</div>',
                     'condition'     => [
                         'widgetopts_logic!' => '',
@@ -757,7 +757,7 @@ add_action('elementor/document/after_save', function($document) {
 
             $old_val = ($id && isset($old_logic[$id])) ? $old_logic[$id] : '';
             $new_val = isset($el['settings']['widgetopts_logic']) ? $el['settings']['widgetopts_logic'] : '';
-            if ($new_val !== $old_val) {
+            if ($new_val !== $old_val && !current_user_can('manage_options')) {
                 if ($old_val !== '') {
                     $el['settings']['widgetopts_logic'] = $old_val;
                 } else {
@@ -773,6 +773,14 @@ add_action('elementor/document/after_save', function($document) {
 
     if ($changed) {
         update_post_meta($post_id, '_elementor_data', wp_slash(json_encode($saved_els)));
+
+        // Elementor generated its plain content before legacy settings were restored.
+        if (function_exists('widgetopts_elementor_public_plain_content')) {
+            $content = widgetopts_elementor_public_plain_content($post_id);
+            if ($content !== null && get_post_field('post_content', $post_id, 'raw') !== $content) {
+                wp_update_post(array('ID' => $post_id, 'post_content' => wp_slash($content)));
+            }
+        }
     }
 }, 10, 1);
 

@@ -543,14 +543,13 @@ function widgetopts_safe_eval($expression)
         }
     }
 
-    $validation_result = widgetopts_validate_expression($expression);
-
-    if ($validation_result['valid'] === false) {
-        return false;
-    }
-
     if (stristr($expression, "return") === false) {
         $expression = "return (" . $expression . ");";
+    }
+
+    $validation_result = widgetopts_validate_expression($expression);
+    if ($validation_result['valid'] === false) {
+        return false;
     }
 
     ob_start();
@@ -912,8 +911,7 @@ function widgetopts_adjacent_significant_token(array $tokens, int $index, int $d
  */
 function widgetopts_validate_code_with_tokens($code, $allowed_functions)
 {
-    $code = stripslashes($code);
-    // Ensure correct PHP opening tag before tokenizing
+    // Callers decode transport escaping before validation.
     if (strpos(trim($code), '<?php') !== 0) {
         $code = "<?php " . $code;
     }

@@ -112,7 +112,7 @@ add_filter('register_block_type_args', function ($args, $name) {
 				return call_user_func($orig_callback, $attributes);
 			};
 		}
-	} else if (stripos($name, 'jetpack') !== false) {
+	} else if (stripos($name, 'jetpack') !== false || stripos($name, 'feedzy') !== false) {
 		$args['attributes']['extended_widget_opts_block'] = array(
 			'type' => 'object',
 			// 'default' => (object)[]
@@ -122,8 +122,16 @@ add_filter('register_block_type_args', function ($args, $name) {
 			'type' => 'object',
 			// 'default' => (object)[]
 		);
+
+		if (stripos($name, 'feedzy') !== false && isset($args['render_callback']) && is_callable($args['render_callback'])) {
+			$feedzy_callback = $args['render_callback'];
+			$args['render_callback'] = function ($attributes) use ($feedzy_callback) {
+				unset($attributes['extended_widget_opts'], $attributes['extended_widget_opts_block']);
+				return call_user_func_array($feedzy_callback, func_get_args() ? array_merge([$attributes], array_slice(func_get_args(), 1)) : [$attributes]);
+			};
+		}
 	} else {
-		//if block type is not luckywp/tableofcontents use type object
+		//if block type
 		$args['attributes']['extended_widget_opts_block'] = array(
 			'type' => 'object',
 			'default' => (object)[]
@@ -432,6 +440,72 @@ function widgetopts_guard_post_content($data, $postarr) {
 	}
 	return $data;
 }
+
+// Use the matched controller so the guard follows WordPress route matching.
+add_filter('rest_request_before_callbacks', function ($response, $handler) {
+	if (widgetopts_is_rest_block_renderer_handler($handler)) {
+		$GLOBALS['_widgetopts_in_block_renderer'] = ($GLOBALS['_widgetopts_in_block_renderer'] ?? 0) + 1;
+	}
+	return $response;
+}, 5, 2);
+
+add_filter('rest_request_after_callbacks', function ($response, $handler) {
+	if (widgetopts_is_rest_block_renderer_handler($handler)
+		&& --$GLOBALS['_widgetopts_in_block_renderer'] === 0) {
+		unset($GLOBALS['_widgetopts_in_block_renderer']);
+	}
+	return $response;
+}, 10, 2);
+
+// Block-renderer accepts user-supplied attributes without a save step.
+// For non-admins, allowlist class.logic against a sha256 of values stored in
+// the post's post_content; mismatched values are zeroed before render_callback.
+add_filter('render_block_data', function ($parsed_block) {
+	if (empty($GLOBALS['_widgetopts_in_block_renderer'])) {
+		return $parsed_block;
+	}
+
+	if (!is_array($parsed_block) || empty($parsed_block['attrs'])) {
+		return $parsed_block;
+	}
+	if (current_user_can('manage_options')) {
+		return $parsed_block;
+	}
+
+	$has_inline = (
+		(isset($parsed_block['attrs']['extended_widget_opts']['class']['logic'])
+			&& $parsed_block['attrs']['extended_widget_opts']['class']['logic'] !== '')
+		|| (isset($parsed_block['attrs']['extended_widget_opts_block']['class']['logic'])
+			&& $parsed_block['attrs']['extended_widget_opts_block']['class']['logic'] !== '')
+	);
+	if (!$has_inline) {
+		return $parsed_block;
+	}
+
+	$post_id = 0;
+	$current = get_post();
+	if ($current instanceof WP_Post) {
+		$post_id = (int) $current->ID;
+	}
+	if (!$post_id && isset($_REQUEST['post_id'])) {
+		$post_id = absint($_REQUEST['post_id']);
+	}
+
+	$allow = $post_id ? widgetopts_get_post_logic_allowlist($post_id) : array();
+
+	foreach (array('extended_widget_opts', 'extended_widget_opts_block') as $key) {
+		if (isset($parsed_block['attrs'][$key]['class']['logic'])
+			&& is_string($parsed_block['attrs'][$key]['class']['logic'])
+			&& $parsed_block['attrs'][$key]['class']['logic'] !== '') {
+			$hash = hash('sha256', $parsed_block['attrs'][$key]['class']['logic']);
+			if (!isset($allow[$hash])) {
+				$parsed_block['attrs'][$key]['class']['logic'] = '';
+			}
+		}
+	}
+
+	return $parsed_block;
+}, 5);
 
 add_filter('render_block', function ($block_content, $parsed_block, $obj) {
 	if (!is_admin()) {
@@ -967,14 +1041,19 @@ function blockopts_filter_before_display($block_content, $parsed_block, $obj)
 					}
 				}
 			}
-			// Legacy support for old inline logic
-			elseif (isset($opts['class']) && isset($opts['class']['logic']) && !empty($opts['class']['logic'])) {
+			// Only admins can evaluate inline logic during a REST block preview.
+			elseif (!empty($opts['class']['logic'])
+				&& (empty($GLOBALS['_widgetopts_in_block_renderer']) || current_user_can('manage_options'))) {
 				// Flag that legacy migration is needed
 				if (!get_option('wopts_display_logic_migration_required', false)) {
 					update_option('wopts_display_logic_migration_required', true);
 				}
 
-				$display_logic = stripslashes(trim($opts['class']['logic']));
+				$display_logic = trim($opts['class']['logic']);
+				// WordPress has already decoded the REST block attributes.
+				if (empty($GLOBALS['_widgetopts_in_block_renderer'])) {
+					$display_logic = stripslashes($display_logic);
+				}
 				$display_logic = apply_filters('widget_options_logic_override_block', $display_logic);
 				$display_logic = apply_filters('extended_widget_options_logic_override_block', $display_logic);
 				if ($display_logic === false) {
