@@ -26,6 +26,38 @@ class WidgetOpts_Snippets_Migration {
     const MIGRATION_OPTION = 'widgetopts_snippets_migration';
 
     /**
+     * Unserialize a raw database value without instantiating arbitrary classes.
+     *
+     * Values that contain any other object are skipped (null), so they are never
+     * written back with incomplete objects.
+     *
+     * @param mixed      $value           Raw meta_value / option_value.
+     * @param array|bool $allowed_classes Classes that may be instantiated.
+     * @return mixed
+     */
+    private static function safe_unserialize($value, $allowed_classes = false) {
+        if (!is_string($value) || !is_serialized($value)) {
+            return $value;
+        }
+        $data = @unserialize(trim($value), array('allowed_classes' => $allowed_classes));
+        return self::has_incomplete_class($data) ? null : $data;
+    }
+
+    private static function has_incomplete_class($data) {
+        if ($data instanceof __PHP_Incomplete_Class) {
+            return true;
+        }
+        if (is_array($data) || is_object($data)) {
+            foreach ($data as $item) {
+                if (self::has_incomplete_class($item)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
      * Run the complete migration process
      * 
      * @return bool True on success, false on failure
@@ -394,7 +426,7 @@ class WidgetOpts_Snippets_Migration {
         );
 
         foreach ($widget_options as $option) {
-            $widgets = maybe_unserialize($option->option_value);
+            $widgets = self::safe_unserialize($option->option_value);
 
             if (!is_array($widgets)) {
                 continue;
@@ -1117,7 +1149,7 @@ class WidgetOpts_Snippets_Migration {
             "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE 'widget_%'"
         );
         foreach ($widget_opts as $option) {
-            $widgets = maybe_unserialize($option->option_value);
+            $widgets = self::safe_unserialize($option->option_value);
             if (!is_array($widgets)) continue;
             $updated = false;
             foreach ($widgets as $widget_num => &$instance) {
