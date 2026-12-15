@@ -41,7 +41,13 @@ function widgetopts_guard_builder_meta_by_id($check, $meta_id, $value, $key) {
     if (!$row) {
         return $check;
     }
-    return widgetopts_guard_builder_meta($check, $row->post_id, $key === false ? $row->meta_key : $key, $value);
+    $key = $key === false ? $row->meta_key : $key;
+    if (!widgetopts_is_builder_layout_meta($key)) {
+        return $check;
+    }
+
+    $saved = $key === $row->meta_key ? $row->meta_value : '';
+    return widgetopts_builder_meta_allows($key, $value, $saved) ? $check : false;
 }
 
 function widgetopts_guard_builder_meta($check, $post_id, $key, $value) {
@@ -50,21 +56,39 @@ function widgetopts_guard_builder_meta($check, $post_id, $key, $value) {
     }
 
     $key = strtolower(rtrim($key));
-    $incoming = widgetopts_builder_rules_by_node($key, $value);
-    if ($incoming === null) {
-        return false;
-    }
-    if (!$incoming) {
-        return $check;
-    }
-    $old_layout = $post_id ? get_post_meta($post_id, $key, true) : '';
-    if ($post_id && $old_layout === '' && wp_is_post_revision($post_id)) {
-        $old_layout = get_post_meta(wp_is_post_revision($post_id), $key, true);
+    $old_layout = $post_id ? widgetopts_get_saved_builder_layout($post_id, $key) : '';
+    if ($post_id && $old_layout === '' && ($parent = wp_is_post_revision($post_id))) {
+        $old_layout = widgetopts_get_saved_builder_layout($parent, $key);
     }
     if ($post_id && ($old_layout === '' || $old_layout === array()) && in_array($key, array('_fl_builder_data', '_fl_builder_draft'), true)) {
         // Beaver clears the destination to an empty array before copying the other layout.
         $other = $key === '_fl_builder_data' ? '_fl_builder_draft' : '_fl_builder_data';
-        $old_layout = get_post_meta($post_id, $other, true);
+        $old_layout = widgetopts_get_saved_builder_layout($post_id, $other);
+    }
+
+    return widgetopts_builder_meta_allows($key, $value, $old_layout) ? $check : false;
+}
+
+function widgetopts_builder_meta_allows($key, $value, $old_layout) {
+    // Builder text/HTML fields may themselves contain executable blocks.
+    // Check depth before descending into a SiteOrigin layout by widget ID.
+    $incoming_hashes = widgetopts_inline_logic_hashes($value);
+    if ($incoming_hashes === null) {
+        return false;
+    }
+    if (!$incoming_hashes) {
+        // Removing a rule or switching to a trusted snippet cannot add executable PHP.
+        return true;
+    }
+    $stored_hashes = widgetopts_inline_logic_hashes($old_layout);
+    if ($stored_hashes === null || array_diff_key($incoming_hashes, $stored_hashes)) {
+        return false;
+    }
+
+    $key = strtolower(rtrim($key));
+    $incoming = widgetopts_builder_rules_by_node($key, $value);
+    if ($incoming === null) {
+        return false;
     }
     if ($key === 'panels_data') {
         $value = is_string($value) ? json_decode($value, true) : $value;
@@ -80,11 +104,13 @@ function widgetopts_guard_builder_meta($check, $post_id, $key, $value) {
     }
     $stored = widgetopts_builder_rules_by_node($key, $old_layout);
     foreach ($incoming as $node => $rules) {
-        if ($rules !== ($stored[$node] ?? array())) {
-            return false;
+        foreach ($rules as $field => $logic) {
+            if ($logic !== ($stored[$node][$field] ?? null)) {
+                return false;
+            }
         }
     }
-    return $check;
+    return true;
 }
 
 // Older SiteOrigin layouts have no widget_id. Match unchanged widgets first,
@@ -139,6 +165,7 @@ function widgetopts_match_siteorigin_widgets(&$layout, &$stored) {
             && ($stored['widgets'][$index]['panels_info']['widget_id'] ?? '') === ''
             && ($stored['widgets'][$index]['panels_info']['class'] ?? '') === ($widget['panels_info']['class'] ?? '')) {
             $old_index = $index;
+            $used[$index] = true;
         }
         // Comparison-only identifiers keep unmatched widgets distinct from stored ones.
         $widget['panels_info']['widget_id'] = $old_index === null ? 'new-' . $index : 'old-' . $old_index;
@@ -223,13 +250,10 @@ function widgetopts_builder_rules_by_node($key, $layout) {
         foreach ($layout as $id => $node) {
             $node = (array) $node;
             $settings = (array) ($node['settings'] ?? array());
-            $rules = array();
-            foreach (array('widgetopts_settings_logic', 'widgetopts_settings_logic_backup') as $field) {
-                if (isset($settings[$field]) && $settings[$field] !== '') {
-                    $rules[$field] = $settings[$field];
-                }
-            }
-            $result[$id] = $rules;
+            // Migration stores the old text in a backup that the renderer never reads.
+            $field = 'widgetopts_settings_logic';
+            $logic = $settings[$field] ?? '';
+            $result[$id] = $logic === '' ? array() : array($field => $logic);
         }
     }
     return $result;

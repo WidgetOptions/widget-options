@@ -209,43 +209,9 @@ if (wp_use_widgets_block_editor()) {
 			$instance['extended_widget_opts-' . $obj->id] = widgetopts_sanitize_array($instance['extended_widget_opts-' . $obj->id]);
 		}
 
-		// Legacy display logic: admins keep as-is, non-admins have it stripped
-		if (isset($instance['extended_widget_opts-' . $obj->id]['class'])) {
-			if (!current_user_can('manage_options')) {
-				$instance['extended_widget_opts-' . $obj->id]['class']['logic'] = '';
-			}
-		}
 
 		return $instance;
 	}, 100, 4);
-}
-
-add_filter('rest_pre_insert_post', 'widgetopts_rest_pre_insert', 10, 2);
-add_filter('rest_pre_insert_page', 'widgetopts_rest_pre_insert', 10, 2);
-
-function widgetopts_rest_pre_insert($post, $request)
-{
-	if (!current_user_can('edit_posts')) {
-		return $post;
-	}
-
-	// Admins: don't touch legacy logic at all (no parse/serialize cycle)
-	if (current_user_can('manage_options')) {
-		return $post;
-	}
-
-	// Non-admins: strip legacy logic from all blocks
-	if (empty($post->post_content)) {
-		return $post;
-	}
-
-	$changed = false;
-	$content = widgetopts_strip_logic_from_content($post->post_content, $changed);
-	if ($changed) {
-		$post->post_content = $content;
-	}
-
-	return $post;
 }
 
 // Recursively process blocks (both parent and nested inner blocks)
@@ -336,15 +302,15 @@ function widgetopts_decode_freeform_marker($payload) {
  * @param bool   &$changed Set to true if the content was modified.
  * @return string
  */
-function widgetopts_strip_logic_from_content($content, &$changed) {
+function widgetopts_strip_logic_from_content($content, &$changed, $filter = null, $depth = 0) {
 	$changed = false;
 	if (!is_string($content) || $content === '') {
 		return $content;
 	}
 
 	for ($i = 0; $i < 5; $i++) {
-		if (strpos($content, 'extended_widget_opts') === false
-			&& strpos($content, 'start_widgetopts') === false) {
+		$content = widgetopts_scrub_siteorigin_shortcodes($content, $changed, $filter, $depth);
+		if (strpos($content, '<!--') === false) {
 			return $content;
 		}
 
@@ -354,7 +320,7 @@ function widgetopts_strip_logic_from_content($content, &$changed) {
 		}
 
 		$round_changed = false;
-		widgetopts_strip_logic_from_blocks($blocks, $round_changed);
+		widgetopts_strip_logic_from_blocks($blocks, $round_changed, $filter, $depth + 1);
 		if (!$round_changed) {
 			return $content;
 		}
@@ -369,7 +335,7 @@ function widgetopts_strip_logic_from_content($content, &$changed) {
 	$blocks  = parse_blocks($content);
 	if (is_array($blocks) && !empty($blocks)) {
 		$round_changed = false;
-		widgetopts_strip_logic_from_blocks($blocks, $round_changed);
+		widgetopts_strip_logic_from_blocks($blocks, $round_changed, $filter, $depth + 1);
 		if ($round_changed) {
 			$content = serialize_blocks($blocks);
 		}
@@ -385,18 +351,12 @@ function widgetopts_strip_logic_from_content($content, &$changed) {
  * @param array &$blocks Parsed blocks array.
  * @param bool  &$changed Set to true if any logic was stripped.
  */
-function widgetopts_strip_logic_from_blocks(&$blocks, &$changed) {
+function widgetopts_strip_logic_from_blocks(&$blocks, &$changed, $filter = null, $depth = 0) {
 	foreach ($blocks as &$block) {
-		// Standard Gutenberg block attributes
-		if (isset($block['attrs']['extended_widget_opts']['class']['logic'])
-			&& $block['attrs']['extended_widget_opts']['class']['logic'] !== '') {
-			$block['attrs']['extended_widget_opts']['class']['logic'] = '';
-			$changed = true;
-		}
-		if (isset($block['attrs']['extended_widget_opts_block']['class']['logic'])
-			&& $block['attrs']['extended_widget_opts_block']['class']['logic'] !== '') {
-			$block['attrs']['extended_widget_opts_block']['class']['logic'] = '';
-			$changed = true;
+		// Builders can nest their layouts inside arbitrary block attributes.
+		if (isset($block['attrs'])
+			&& !widgetopts_rest_scrub_legacy_logic($block['attrs'], $changed, $filter, $depth + 1)) {
+			throw new \RuntimeException('Cannot sanitize inline Display Logic.');
 		}
 
 		// Legacy freeform format: <!--start_widgetopts {"class":{"logic":"..."}} end_widgetopts-->
@@ -413,16 +373,19 @@ function widgetopts_strip_logic_from_blocks(&$blocks, &$changed) {
 				// and removing them could splice the surrounding text into a new marker.
 				$stripped = preg_replace_callback(
 					widgetopts_freeform_marker_pattern(),
-					static function ($m) use (&$changed) {
+					static function ($m) use (&$changed, $filter, $depth) {
 						$data = widgetopts_decode_freeform_marker($m[1]);
 
-						if (!is_array($data)
-							|| !isset($data['class']['logic'])
-							|| $data['class']['logic'] === '') {
+						if (!is_array($data)) {
 							return $m[0];
 						}
-
-						$data['class']['logic'] = '';
+						$marker_changed = false;
+						if (!widgetopts_rest_scrub_extended_widget_opts($data, $marker_changed, $filter, $depth + 1)) {
+							throw new \RuntimeException('Cannot sanitize inline Display Logic.');
+						}
+						if (!$marker_changed) {
+							return $m[0];
+						}
 						$changed = true;
 
 						// JSON_HEX_TAG: re-encoded payload can never contain marker delimiters.
@@ -446,41 +409,37 @@ function widgetopts_strip_logic_from_blocks(&$blocks, &$changed) {
 		}
 
 		if (!empty($block['innerBlocks'])) {
-			widgetopts_strip_logic_from_blocks($block['innerBlocks'], $changed);
+			widgetopts_strip_logic_from_blocks($block['innerBlocks'], $changed, $filter, $depth + 1);
 		}
 	}
 }
 
-/**
- * Strip legacy display logic for non-admin users on ALL save paths.
- * Admins: no processing at all (no parse/serialize cycle).
- * Non-admins: strip legacy logic fields to prevent injection.
- * 
- * @since 5.1
- */
-add_filter('wp_insert_post_data', function($data, $postarr) {
-	if (current_user_can('manage_options')) {
+// Attachments use a separate storage filter; descriptions can contain blocks.
+add_filter('wp_insert_post_data', 'widgetopts_guard_post_content', 10, 2);
+add_filter('wp_insert_attachment_data', 'widgetopts_guard_post_content', 10, 2);
+function widgetopts_guard_post_content($data, $postarr) {
+	if (current_user_can('manage_options') || empty($data['post_content'])) {
 		return $data;
 	}
-
-	if (empty($data['post_content'])) {
-		return $data;
+	$post_id = isset($postarr['ID']) ? (int) $postarr['ID'] : 0;
+	if (($data['post_type'] ?? '') === 'revision') {
+		$post_id = (int) ($postarr['post_parent'] ?? 0);
 	}
-
-	// wp_insert_post_data fires BEFORE wp_unslash() inside wp_insert_post(),
-	// so post_content still carries magic-quote backslashes (\" and \').
-	// Unslash before processing so parse_blocks sees clean JSON.
+	$old_content = $post_id ? get_post_field('post_content', $post_id, 'raw') : '';
+	$preserve = widgetopts_preserve_inline_logic(widgetopts_inline_logic_hashes($old_content, !current_user_can('unfiltered_html')));
 	$content = wp_unslash($data['post_content']);
-
 	$changed = false;
-	$content = widgetopts_strip_logic_from_content($content, $changed);
+	try {
+		$content = widgetopts_strip_logic_from_content($content, $changed, $preserve);
+	} catch (\Throwable $error) {
+		$content = $old_content;
+		$changed = true;
+	}
 	if ($changed) {
-		// Re-slash so WordPress's subsequent wp_unslash() inside wp_insert_post()
-		// produces the correct clean string when writing to the database.
 		$data['post_content'] = wp_slash($content);
 	}
 	return $data;
-}, 10, 2);
+}
 
 // Use the matched controller so the guard follows WordPress route matching.
 add_filter('rest_request_before_callbacks', function ($response, $handler) {
@@ -538,7 +497,7 @@ add_filter('render_block_data', function ($parsed_block) {
 		if (isset($parsed_block['attrs'][$key]['class']['logic'])
 			&& is_string($parsed_block['attrs'][$key]['class']['logic'])
 			&& $parsed_block['attrs'][$key]['class']['logic'] !== '') {
-			$hash = hash('sha256', $parsed_block['attrs'][$key]['class']['logic']);
+			$hash = hash('sha256', "logic\0" . $parsed_block['attrs'][$key]['class']['logic']);
 			if (!isset($allow[$hash])) {
 				$parsed_block['attrs'][$key]['class']['logic'] = '';
 			}

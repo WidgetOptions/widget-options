@@ -68,6 +68,69 @@ if (!function_exists('widgetopts_siteorigin_panels_data')) {
     }
 }
 
+// SiteOrigin rebuilds edited widget instances from the form. Restore legacy
+// logic from the saved layout after that step, before the metadata write.
+add_filter('siteorigin_panels_data_pre_save', 'widgetopts_siteorigin_restore_saved_logic', 10, 3);
+function widgetopts_siteorigin_restore_saved_logic($layout, $post, $post_id) {
+    if (!$post_id || !current_user_can('edit_post', $post_id)) {
+        return $layout;
+    }
+    $saved = widgetopts_get_saved_builder_layout($post_id, 'panels_data');
+    widgetopts_siteorigin_restore_widget_logic($layout, $saved);
+    return $layout;
+}
+
+// A duplicated or missing ID cannot identify the original widget.
+function widgetopts_siteorigin_widget_indexes(array $widgets) {
+    $indexes = array();
+    foreach ($widgets as $index => $widget) {
+        $id = $widget['panels_info']['widget_id'] ?? null;
+        if ((is_string($id) || is_int($id)) && !empty($id)) {
+            $indexes[$id] = array_key_exists($id, $indexes) ? null : $index;
+        }
+    }
+    return $indexes;
+}
+
+function widgetopts_siteorigin_restore_widget_logic(&$layout, $saved, $depth = 0) {
+    if ($depth > 32 || !is_array($layout['widgets'] ?? null)) {
+        return;
+    }
+    $saved = is_string($saved) ? json_decode($saved, true) : $saved;
+    if (empty($saved['widgets']) || !is_array($saved['widgets'])) {
+        return;
+    }
+
+    $saved_indexes = widgetopts_siteorigin_widget_indexes($saved['widgets']);
+    foreach (widgetopts_siteorigin_widget_indexes($layout['widgets']) as $id => $index) {
+        if ($index === null || !isset($saved_indexes[$id])) {
+            continue;
+        }
+
+        $old = $saved['widgets'][$saved_indexes[$id]];
+        $widget = &$layout['widgets'][$index];
+        $class_name = $widget['panels_info']['class'] ?? '';
+        if (!is_string($class_name) || $class_name === '' || $class_name !== ($old['panels_info']['class'] ?? '')
+            || $widget['panels_info']['widget_id'] !== $old['panels_info']['widget_id']) {
+            unset($widget);
+            continue;
+        }
+
+        $logic = $old['extended_widget_opts']['class']['logic'] ?? '';
+        $class = $widget['extended_widget_opts']['class'] ?? array();
+        if (is_string($logic) && $logic !== '' && is_array($widget['extended_widget_opts'] ?? null) && is_array($class)
+            && empty($old['extended_widget_opts']['class']['logic_snippet_id'])
+            && ($class['logic'] ?? '') === '' && empty($class['logic_cleared']) && empty($class['logic_snippet_id'])) {
+            $widget['extended_widget_opts']['class']['logic'] = $logic;
+        }
+
+        if (is_array($widget['panels_data'] ?? null)) {
+            widgetopts_siteorigin_restore_widget_logic($widget['panels_data'], $old['panels_data'] ?? null, $depth + 1);
+        }
+        unset($widget);
+    }
+}
+
 /**
  * Clear obsolete legacy fields during administrator saves and migration.
  * The common builder metadata filter protects writes from other users.
