@@ -105,7 +105,9 @@ if (!function_exists('widgetopts_elementor_render')) {
 					$settings['widgetopts_taxonomies'] = array();
 				}
 				// print_r( $term_lists );
-				if (in_array($term->taxonomy, $settings['widgetopts_taxonomies']) && $visibility_opts == 'hide') {
+				if (!isset($term->taxonomy)) {
+					$hidden = $visibility_opts == 'show';
+				} elseif (in_array($term->taxonomy, $settings['widgetopts_taxonomies']) && $visibility_opts == 'hide') {
 					$hidden = true; //hide to all tags
 				} elseif (!in_array($term->taxonomy, $settings['widgetopts_taxonomies']) && $visibility_opts == 'show') {
 					$hidden = true; //hide to all tags
@@ -157,14 +159,16 @@ if (!function_exists('widgetopts_elementor_render')) {
 			} elseif ('activate' === $widget_options['visibility'] && is_single() && !is_page()) {
 				global $wp_query;
 				$post = $wp_query->post;
+				$type = isset($post->post_type) ? $post->post_type : '';
+				$postid = isset($post->ID) ? $post->ID : 0;
 
 				if (!isset($settings['widgetopts_types']) || ($is_types && !isset($settings['widgetopts_types'])) || (isset($settings['widgetopts_types']) && !is_array($settings['widgetopts_types']))) {
 					$settings['widgetopts_types'] = array();
 				}
 
-				if ($visibility_opts == 'hide' && in_array($post->post_type, $settings['widgetopts_types'])) {
+				if ($visibility_opts == 'hide' && in_array($type, $settings['widgetopts_types'])) {
 					$hidden = true; //hide if exists on hidden pages
-				} elseif ($visibility_opts == 'show' && !in_array($post->post_type, $settings['widgetopts_types'])) {
+				} elseif ($visibility_opts == 'show' && !in_array($type, $settings['widgetopts_types'])) {
 					$hidden = true; //hide if doesn't exists on visible pages
 				}
 
@@ -179,8 +183,8 @@ if (!function_exists('widgetopts_elementor_render')) {
 					$settings['widgetopts_tax_category'] = array();
 				}
 
-				if (isset($settings['widgetopts_tax_category']) && !empty($settings['widgetopts_tax_category'])) {
-					$cats	= wp_get_post_categories($post->ID);
+				if ($postid && isset($settings['widgetopts_tax_category']) && !empty($settings['widgetopts_tax_category'])) {
+					$cats	= wp_get_post_categories($postid);
 
 					if (is_array($cats) && !empty($cats)) {
 						$checked_cats   = $settings['widgetopts_tax_category'];

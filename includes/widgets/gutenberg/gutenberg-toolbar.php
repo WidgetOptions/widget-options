@@ -689,14 +689,16 @@ function blockopts_filter_before_display($block_content, $parsed_block, $obj)
 				$term = get_queried_object();
 				$term_lists = array();
 
-				if (isset($visibility['tax_terms']) && isset($visibility['tax_terms'][$term->taxonomy])) {
+				if (isset($term->taxonomy, $visibility['tax_terms'][$term->taxonomy])) {
 					$term_lists = $visibility['tax_terms'][$term->taxonomy];
 				}
 
 				// WPML TRANSLATION OBJECT FIX
-				$term_id = ($hasWPML) ? apply_filters('wpml_object_id', $term->term_id, $term->taxonomy, true, $default_language) : $term->term_id;
+				$term_id = isset($term->term_id, $term->taxonomy) ? (($hasWPML) ? apply_filters('wpml_object_id', $term->term_id, $term->taxonomy, true, $default_language) : $term->term_id) : 0;
 
-				if (isset($visibility['taxonomies']) && !isset($visibility['taxonomies'][$term->taxonomy]) && $visibility_opts == 'hide' && (array_key_exists($term_id, $term_lists) || in_array($term_id, $term_lists))) {
+				if (!isset($term->taxonomy, $term->term_id)) {
+					$hidden = $visibility_opts == 'show';
+				} elseif (isset($visibility['taxonomies']) && !isset($visibility['taxonomies'][$term->taxonomy]) && $visibility_opts == 'hide' && (array_key_exists($term_id, $term_lists) || in_array($term_id, $term_lists))) {
 					$hidden = true; //hide if exists on hidden pages
 				} elseif (isset($visibility['taxonomies']) && !isset($visibility['taxonomies'][$term->taxonomy]) && $visibility_opts == 'show' && (!array_key_exists($term_id, $term_lists) && !in_array($term_id, $term_lists))) {
 					$hidden = true; //hide if doesn't exists on visible pages
@@ -793,12 +795,14 @@ function blockopts_filter_before_display($block_content, $parsed_block, $obj)
 				}
 			} elseif (is_single() && !is_page()) {
 				global $post;
+				$type = isset($post->post_type) ? $post->post_type : '';
+				$postid = isset($post->ID) ? $post->ID : 0;
 				if (!isset($visibility['types']) || ($is_types && !isset($visibility['types']))) {
 					$visibility['types'] = array();
 				}
-				if ($visibility_opts == 'hide' && array_key_exists($post->post_type, $visibility['types'])) {
+				if ($visibility_opts == 'hide' && array_key_exists($type, $visibility['types'])) {
 					$hidden = true; //hide if exists on hidden pages
-				} elseif ($visibility_opts == 'show' && !array_key_exists($post->post_type, $visibility['types'])) {
+				} elseif ($visibility_opts == 'show' && !array_key_exists($type, $visibility['types'])) {
 					$hidden = true; //hide if doesn't exists on visible pages
 				}
 
@@ -817,7 +821,7 @@ function blockopts_filter_before_display($block_content, $parsed_block, $obj)
 				}
 
 				// WPML FIX
-				$postID = ($hasWPML) ? apply_filters('wpml_object_id', $post->ID, $post->post_type, true, $default_language) : $post->ID;
+				$postID = ($hasWPML) ? apply_filters('wpml_object_id', $postid, $type, true, $default_language) : $postid;
 
 				if (!empty($array_intersect)) {
 					foreach ($array_intersect  as $tax_key => $tax_value) {

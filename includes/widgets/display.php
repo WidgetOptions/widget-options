@@ -311,7 +311,9 @@ if (!function_exists('widgetopts_display_callback')) :
                 $type = '';
                 if (!$post) {
                     $current_post = get_post();
-                    $type = $current_post->post_type;
+                    if ($current_post) {
+                        $type = $current_post->post_type;
+                    }
                 } else {
                     $type = $post->post_type;
                 }
