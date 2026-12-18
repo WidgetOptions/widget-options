@@ -134,12 +134,12 @@ add_filter('register_block_type_args', function ($args, $name) {
 		//if block type
 		$args['attributes']['extended_widget_opts_block'] = array(
 			'type' => 'object',
-			'default' => (object)[]
+			'default' => array()
 		);
 
 		$args['attributes']['extended_widget_opts'] = array(
 			'type' => 'object',
-			'default' => (object)[]
+			'default' => array()
 		);
 	}
 
@@ -160,6 +160,20 @@ add_filter('register_block_type_args', function ($args, $name) {
 
 	return $args;
 }, 50, 2);
+
+add_filter('rest_prepare_block_type', function ($response) {
+	$data = $response->get_data();
+	foreach (array('extended_widget_opts', 'extended_widget_opts_block') as $attribute) {
+		if (isset($data['attributes'][$attribute]['type'], $data['attributes'][$attribute]['default'])
+			&& $data['attributes'][$attribute]['type'] === 'object'
+			&& $data['attributes'][$attribute]['default'] === array()) {
+			// Empty PHP arrays encode as JSON arrays, but the editor expects an object default.
+			$data['attributes'][$attribute]['default'] = (object) array();
+		}
+	}
+	$response->set_data($data);
+	return $response;
+});
 
 add_filter('widget_types_to_hide_from_legacy_widget_block', function ($notAllowed) {
 	return array();
