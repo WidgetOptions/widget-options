@@ -196,6 +196,11 @@ Please report security bugs found in the source code of the Widget Options plugi
 
 == Changelog ==
 
+= Unreleased =
+
+* Fixed: Enforce the Display Logic function allowlist for qualified function names. Previously bypassed custom functions must be explicitly permitted using the `widgetopts_allowed_php_functions` filter. Only allow trusted functions; permitting unsafe functions weakens this protection.
+* Fixed: Check permissions for individual posts and site-wide widget settings during Display Logic migration.
+
 = 4.2.8 =
 
 * Fixed: Object attribute defaults for Divi compatibility

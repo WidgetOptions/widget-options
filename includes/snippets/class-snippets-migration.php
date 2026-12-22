@@ -82,6 +82,9 @@ class WidgetOpts_Snippets_Migration {
             $logic_codes = array_column(self::collect_all_logic_codes_with_locations(), 'code');
 
             if (empty($logic_codes)) {
+                if (self::rescan_and_update_flag()) {
+                    throw new Exception(__('Some legacy Display Logic remains in locations you cannot edit. Ask a user with the necessary permissions to migrate it.', 'widget-options'));
+                }
                 // No logic codes found - mark as completed
                 $migration_data['status'] = 'completed';
                 $migration_data['completed_at'] = current_time('mysql');
@@ -99,6 +102,12 @@ class WidgetOpts_Snippets_Migration {
             self::update_elementor_widgets($code_to_snippet_map, $results);
             self::update_beaver_builder_nodes($code_to_snippet_map, $results);
             self::update_siteorigin_widgets($code_to_snippet_map, $results);
+
+            $remaining = self::rescan_and_update_flag();
+            if ($results['errors'] || $remaining) {
+                $migration_data['results'] = $results;
+                throw new Exception(__('Some legacy Display Logic could not be migrated. Check your permissions and scan again.', 'widget-options'));
+            }
 
             // Mark migration as completed
             $migration_data['status'] = 'completed';
@@ -130,10 +139,13 @@ class WidgetOpts_Snippets_Migration {
         return trim($settings[$field]);
     }
 
-    private static function assigned_widgets($only_widget = '') {
+    private static function assigned_widgets($only_widget = '', $check_permissions = true) {
         global $wp_registered_sidebars, $wp_registered_widgets;
 
         $assigned = array();
+        if ($check_permissions && !current_user_can('edit_theme_options')) {
+            return $assigned;
+        }
         $registered = did_action('widgets_init') && !doing_action('widgets_init');
         foreach ((array) wp_get_sidebars_widgets() as $sidebar => $widgets) {
             if (!is_array($widgets)) {
@@ -418,6 +430,9 @@ class WidgetOpts_Snippets_Migration {
     private static function update_classic_widgets($code_to_snippet_map, &$results) {
         global $wpdb;
 
+        if (!current_user_can('edit_theme_options')) {
+            return;
+        }
         // Get all widget options
         $assigned = self::assigned_widgets();
         $widget_options = $wpdb->get_results(
@@ -433,6 +448,7 @@ class WidgetOpts_Snippets_Migration {
             }
 
             $updated = false;
+            $option_results = array('widgets_updated' => 0, 'errors' => array());
 
             foreach ($widgets as $widget_num => &$instance) {
                 $widget_id = substr($option->option_name, strlen('widget_')) . '-' . $widget_num;
@@ -444,7 +460,7 @@ class WidgetOpts_Snippets_Migration {
                 if ($option->option_name === 'widget_block' && !empty($instance['content']) && is_string($instance['content'])) {
                     $blocks = parse_blocks($instance['content']);
                     $widget_fallback = empty($instance['extended_widget_opts-' . $widget_id]);
-                    $updated_blocks = self::update_blocks_with_snippets($blocks, $code_to_snippet_map, $results, $widget_fallback);
+                    $updated_blocks = self::update_blocks_with_snippets($blocks, $code_to_snippet_map, $option_results, $widget_fallback);
 
                     if ($updated_blocks !== false) {
                         $instance['content'] = serialize_blocks($updated_blocks);
@@ -460,12 +476,21 @@ class WidgetOpts_Snippets_Migration {
                     $instance[$key]['class']['logic_snippet_id'] = $code_to_snippet_map[$code];
                     $instance[$key]['class']['wopt_version'] = WIDGETOPTS_VERSION;
                     $updated = true;
-                    $results['widgets_updated']++;
+                    $option_results['widgets_updated']++;
                 }
             }
 
+            $results['errors'] = array_merge($results['errors'], $option_results['errors']);
             if ($updated) {
-                update_option($option->option_name, $widgets);
+                if (!current_user_can('edit_theme_options')) {
+                    $results['errors'][] = __('Permission to update widget settings was lost. Scan again and retry.', 'widget-options');
+                    return;
+                }
+                if (update_option($option->option_name, $widgets)) {
+                    $results['widgets_updated'] += $option_results['widgets_updated'];
+                } else {
+                    $results['errors'][] = __('Could not update widget settings. Scan again and retry.', 'widget-options');
+                }
             }
         }
     }
@@ -484,6 +509,10 @@ class WidgetOpts_Snippets_Migration {
                 $results['errors'][] = $error;
             }
             if ($blocks === false) continue;
+            if (!current_user_can('edit_post', $post->ID)) {
+                $results['errors'][] = __('Permission to update a post was lost. Scan again and retry.', 'widget-options');
+                continue;
+            }
 
             global $wpdb;
             $saved = $wpdb->query($wpdb->prepare(
@@ -627,6 +656,9 @@ class WidgetOpts_Snippets_Migration {
         global $wpdb, $wp_current_filter;
         $post_id = (int) $row->post_id;
         $meta_id = (int) $row->row_id;
+        if (!current_user_can('edit_post', $post_id)) {
+            return false;
+        }
         $planned = $key === 'panels_data' ? maybe_serialize($value) : null;
         $value = sanitize_meta($key, $value, 'post', get_object_subtype('post', $post_id));
         $previous = $key === '_elementor_data' ? $row->meta_value : self::decode_builder_data($row->meta_value);
@@ -661,6 +693,9 @@ class WidgetOpts_Snippets_Migration {
         }
         do_action('update_post_meta', $meta_id, $post_id, $key, $value);
         do_action('update_postmeta', $meta_id, $post_id, $key, $stored);
+        if (!current_user_can('edit_post', $post_id)) {
+            return false;
+        }
         $updated = $wpdb->query($wpdb->prepare(
             "UPDATE {$wpdb->postmeta} pm
              LEFT JOIN {$wpdb->postmeta} earlier ON earlier.post_id = pm.post_id
@@ -858,7 +893,7 @@ class WidgetOpts_Snippets_Migration {
      * Read candidate rows in batches. Both the migration table and its actions
      * use the same post eligibility rules. Keep drafts and scheduled content.
      */
-    private static function migration_rows($meta_key = '', $post_id = 0) {
+    private static function migration_rows($meta_key = '', $post_id = 0, $check_permissions = true) {
         global $wpdb;
         $eligible = "p.post_type NOT IN ('revision', 'widgetopts_snippet', 'customize_changeset')
                      AND p.post_status NOT IN ('trash', 'auto-draft')";
@@ -908,7 +943,10 @@ class WidgetOpts_Snippets_Migration {
             }
             foreach ($rows as $row) {
                 $cursor = (int) $row->row_id;
-                yield $row;
+                $row_post_id = $meta_key === '' ? $row->ID : $row->post_id;
+                if (!$check_permissions || current_user_can('edit_post', $row_post_id)) {
+                    yield $row;
+                }
             }
         } while (count($rows) === 50);
     }
@@ -924,7 +962,7 @@ class WidgetOpts_Snippets_Migration {
     }
 
     // When checking the notice, stop at the first actionable location.
-    private static function find_logic_codes($first_only = false, $location = array()) {
+    private static function find_logic_codes($first_only = false, $location = array(), $check_permissions = true) {
         $source = isset($location['type']) ? $location['type'] : '';
         $id = isset($location['id']) ? $location['id'] : 0;
         $map = array(); // code => [ locations ]
@@ -946,7 +984,7 @@ class WidgetOpts_Snippets_Migration {
 
         // 1. Classic Widgets
         if (!$source || $source === 'classic_widget') {
-            foreach (self::assigned_widgets($source ? $id : '') as $widget_id => $sidebar_id) {
+            foreach (self::assigned_widgets($source ? $id : '', $check_permissions) as $widget_id => $sidebar_id) {
                 foreach (self::get_classic_widget_logic_codes($widget_id) as $logic) {
                     $add($logic, 'classic_widget', $sidebar_id . ' / ' . $widget_id, $widget_id);
                 }
@@ -955,7 +993,7 @@ class WidgetOpts_Snippets_Migration {
         }
 
         // 2. Gutenberg blocks
-        $posts = !$source || $source === 'gutenberg' ? self::migration_rows('', $id) : array();
+        $posts = !$source || $source === 'gutenberg' ? self::migration_rows('', $id, $check_permissions) : array();
         foreach ($posts as $post) {
             $blocks = parse_blocks($post->post_content);
             self::extract_logic_from_blocks_with_locations($blocks, $post, $add);
@@ -963,7 +1001,7 @@ class WidgetOpts_Snippets_Migration {
         }
 
         // 3. Elementor
-        $elementor_rows = !$source || $source === 'elementor' ? self::migration_rows('_elementor_data', $id) : array();
+        $elementor_rows = !$source || $source === 'elementor' ? self::migration_rows('_elementor_data', $id, $check_permissions) : array();
         foreach ($elementor_rows as $row) {
             $elements = json_decode($row->meta_value, true);
             if (is_array($elements)) {
@@ -973,7 +1011,7 @@ class WidgetOpts_Snippets_Migration {
         }
 
         // 4. Beaver Builder
-        $beaver_rows = !$source || $source === 'beaver' ? self::migration_rows('_fl_builder_data', $id) : array();
+        $beaver_rows = !$source || $source === 'beaver' ? self::migration_rows('_fl_builder_data', $id, $check_permissions) : array();
         foreach ($beaver_rows as $row) {
             $nodes = self::decode_builder_data($row->meta_value);
             if (is_array($nodes)) {
@@ -989,7 +1027,7 @@ class WidgetOpts_Snippets_Migration {
         }
 
         // 5. SiteOrigin
-        $so_rows = !$source || $source === 'siteorigin' ? self::migration_rows('panels_data', $id) : array();
+        $so_rows = !$source || $source === 'siteorigin' ? self::migration_rows('panels_data', $id, $check_permissions) : array();
         foreach ($so_rows as $row) {
             $panels = self::decode_builder_data($row->meta_value);
             if (is_array($panels) && isset($panels['widgets']) && is_array($panels['widgets'])) {
@@ -1137,6 +1175,7 @@ class WidgetOpts_Snippets_Migration {
         }
 
         if ($code === null) {
+            $results['errors'][] = __('The legacy rule was not found in locations you can edit. Scan again and retry.', 'widget-options');
             return $results;
         }
 
@@ -1145,13 +1184,14 @@ class WidgetOpts_Snippets_Migration {
         // 1. Classic Widgets
         global $wpdb;
         $assigned = self::assigned_widgets();
-        $widget_opts = $wpdb->get_results(
+        $widget_opts = $assigned ? $wpdb->get_results(
             "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE 'widget_%'"
-        );
+        ) : array();
         foreach ($widget_opts as $option) {
             $widgets = self::safe_unserialize($option->option_value);
             if (!is_array($widgets)) continue;
             $updated = false;
+            $option_results = array('widgets_updated' => 0, 'errors' => array());
             foreach ($widgets as $widget_num => &$instance) {
                 $widget_id = substr($option->option_name, strlen('widget_')) . '-' . $widget_num;
                 if (!isset($assigned[$widget_id])) continue;
@@ -1160,7 +1200,7 @@ class WidgetOpts_Snippets_Migration {
                 if ($option->option_name === 'widget_block' && !empty($instance['content']) && is_string($instance['content'])) {
                     $blocks = parse_blocks($instance['content']);
                     $widget_fallback = empty($instance['extended_widget_opts-' . $widget_id]);
-                    $changed = self::delete_logic_from_blocks($blocks, $normalized, $results, $widget_fallback);
+                    $changed = self::delete_logic_from_blocks($blocks, $normalized, $option_results, $widget_fallback);
                     if ($changed !== false) {
                         $instance['content'] = serialize_blocks($changed);
                         $updated = true;
@@ -1170,11 +1210,20 @@ class WidgetOpts_Snippets_Migration {
                 if (self::classic_widget_code($instance, $widget_id) === $normalized) {
                     unset($instance['extended_widget_opts-' . $widget_id]['class']['logic']);
                     $updated = true;
-                    $results['widgets_updated']++;
+                    $option_results['widgets_updated']++;
                 }
             }
+            $results['errors'] = array_merge($results['errors'], $option_results['errors']);
             if ($updated) {
-                update_option($option->option_name, $widgets);
+                if (!current_user_can('edit_theme_options')) {
+                    $results['errors'][] = __('Permission to update widget settings was lost. Scan again and retry.', 'widget-options');
+                    break;
+                }
+                if (update_option($option->option_name, $widgets)) {
+                    $results['widgets_updated'] += $option_results['widgets_updated'];
+                } else {
+                    $results['errors'][] = __('Could not update widget settings. Scan again and retry.', 'widget-options');
+                }
             }
         }
 
@@ -1271,7 +1320,7 @@ class WidgetOpts_Snippets_Migration {
      * @return bool Whether the migration page has a rule to migrate.
      */
     public static function rescan_and_update_flag() {
-        $items = self::find_logic_codes(true);
+        $items = self::find_logic_codes(true, array(), false);
         self::remember_migration_location($items);
         return !empty($items);
     }
@@ -1290,7 +1339,7 @@ class WidgetOpts_Snippets_Migration {
         $location = get_transient('widgetopts_legacy_migration_location');
         if (isset($location['type'], $location['id'])) {
             // Recheck the saved location in case its last rule was removed or trashed.
-            if (self::find_logic_codes(true, $location)) return true;
+            if (self::find_logic_codes(true, $location, false)) return true;
         } elseif (isset($location['checked_at'])) {
             // Preview renders can repeatedly set this hint without a saved rule.
             if ($location['checked_at'] + 5 * MINUTE_IN_SECONDS > time()

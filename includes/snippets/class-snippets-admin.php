@@ -130,11 +130,11 @@ class WidgetOpts_Snippets_Admin {
                 'scanning'        => __('Scanning...', 'widget-options'),
                 'migrating'       => __('Migrating...', 'widget-options'),
                 'deleting'        => __('Deleting...', 'widget-options'),
-                'noItems'         => __('No legacy display logic found. All widgets are using the new snippet-based system.', 'widget-options'),
+                'noItems'         => __('No legacy display logic found in locations you can edit.', 'widget-options'),
                 'confirmDelete'   => __('Are you sure you want to delete this legacy code? Display logic will no longer execute for the affected widgets.', 'widget-options'),
                 'confirmMigrate'  => __('Migrate the selected snippets?', 'widget-options'),
                 'selectAtLeast'   => __('Please select at least one snippet to migrate.', 'widget-options'),
-                'migrationDone'   => __('Migration completed!', 'widget-options'),
+                'migrationDone'   => __('Migration processed accessible locations.', 'widget-options'),
                 'error'           => __('An error occurred. Please try again.', 'widget-options'),
             ),
         ));
@@ -152,7 +152,7 @@ class WidgetOpts_Snippets_Admin {
         require_once WIDGETOPTS_PLUGIN_DIR . 'includes/snippets/class-snippets-migration.php';
         $items = WidgetOpts_Snippets_Migration::collect_all_logic_codes_with_locations();
 
-        WidgetOpts_Snippets_Migration::remember_migration_location($items);
+        WidgetOpts_Snippets_Migration::rescan_and_update_flag();
 
         // Add hash and suggested title
         $index = 1;
