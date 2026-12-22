@@ -4,7 +4,7 @@ Tags: widget control, blocks, blocks visibility rules, gutenberg widgets, classi
 Requires at least: 5.6
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 4.2.8
+Stable tag: 4.2.9
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -196,7 +196,7 @@ Please report security bugs found in the source code of the Widget Options plugi
 
 == Changelog ==
 
-= Unreleased =
+= 4.2.9 =
 
 * Fixed: Enforce the Display Logic function allowlist for qualified function names. Previously bypassed custom functions must be explicitly permitted using the `widgetopts_allowed_php_functions` filter. Only allow trusted functions; permitting unsafe functions weakens this protection.
 * Fixed: Check permissions for individual posts and site-wide widget settings during Display Logic migration.
