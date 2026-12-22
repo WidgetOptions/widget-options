@@ -23,11 +23,12 @@ if (!defined('ABSPATH')) exit;
     </div>
 
     <div id="widgetopts-migration-empty" style="display:none; padding: 20px; background: #f0f6fc; border-left: 4px solid #72aee6;">
-        <p><strong><?php esc_html_e('No legacy display logic found.', 'widget-options'); ?></strong></p>
-        <p><?php esc_html_e('All widgets are using the new snippet-based system.', 'widget-options'); ?></p>
+        <p><strong><?php esc_html_e('No legacy display logic found in locations you can edit.', 'widget-options'); ?></strong></p>
+        <p><?php esc_html_e('Other locations may require a user with additional permissions.', 'widget-options'); ?></p>
     </div>
 
     <div id="widgetopts-migration-content" style="display:none;">
+        <p><?php esc_html_e('Only locations you can edit are shown and affected. Other locations may require a user with additional permissions.', 'widget-options'); ?></p>
         <div style="margin-bottom: 15px; display: flex; gap: 8px; align-items: center;">
             <button type="button" class="button button-primary" id="widgetopts-migrate-all">
                 <?php esc_html_e('Migrate All', 'widget-options'); ?>

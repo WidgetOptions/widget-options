@@ -903,6 +903,41 @@ function widgetopts_adjacent_significant_token(array $tokens, int $index, int $d
 }
 
 /**
+ * Reconstruct a callable name split into namespace tokens by PHP 7.
+ *
+ * @param array $tokens Token array from token_get_all().
+ * @param int   $index  Index of the final name token.
+ * @return array Function name and index of its first token.
+ */
+function widgetopts_tokenized_function_name(array $tokens, int $index)
+{
+    $name = $tokens[$index][1];
+    $start = $index;
+    $skip = [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT];
+    while ($start > 0) {
+        $previous = $start - 1;
+        while ($previous >= 0 && is_array($tokens[$previous]) && in_array($tokens[$previous][0], $skip, true)) {
+            $previous--;
+        }
+        if ($previous < 0 || !is_array($tokens[$previous]) || $tokens[$previous][0] !== T_NS_SEPARATOR) {
+            break;
+        }
+        $name = $tokens[$previous][1] . $name;
+        $start = $previous;
+        $previous--;
+        while ($previous >= 0 && is_array($tokens[$previous]) && in_array($tokens[$previous][0], $skip, true)) {
+            $previous--;
+        }
+        if ($previous < 0 || !is_array($tokens[$previous]) || !in_array($tokens[$previous][0], [T_STRING, T_NAMESPACE], true)) {
+            break;
+        }
+        $name = $tokens[$previous][1] . $name;
+        $start = $previous;
+    }
+    return [$name, $start];
+}
+
+/**
  * Validate PHP code against allowed functions and detect obfuscated calls.
  *
  * @param string $code The PHP code to validate.
@@ -918,6 +953,15 @@ function widgetopts_validate_code_with_tokens($code, $allowed_functions)
 
     $tokens = token_get_all($code);
     $is_safe = true;
+    $allowed_functions = array_map(static function ($name) {
+        return strtolower(ltrim($name, '\\'));
+    }, $allowed_functions);
+    $name_tokens = [T_STRING];
+    foreach (['T_NAME_FULLY_QUALIFIED', 'T_NAME_QUALIFIED', 'T_NAME_RELATIVE'] as $name_token) {
+        if (defined($name_token)) {
+            $name_tokens[] = constant($name_token);
+        }
+    }
 
     // Constructs that aren't T_STRING — allowlist loop would skip them.
     // T_FUNCTION / T_FN block closure-define + immediate invoke. Also disallow
@@ -929,8 +973,7 @@ function widgetopts_validate_code_with_tokens($code, $allowed_functions)
 
     foreach ($tokens as $index => $token) {
         if (is_array($token)) {
-            $token_type  = $token[0];
-            $token_value = $token[1];
+            $token_type = $token[0];
 
             // Block language constructs (eval, include, require, exit, goto).
             // These produce dedicated token types, not T_STRING, so the allowlist
@@ -940,14 +983,13 @@ function widgetopts_validate_code_with_tokens($code, $allowed_functions)
                 break;
             }
 
-            // Detect function calls — skip non-significant tokens before '('
-            if ($token_type === T_STRING) {
+            // PHP 8 uses dedicated tokens for qualified function names.
+            if (in_array($token_type, $name_tokens, true)) {
                 $next = widgetopts_adjacent_significant_token($tokens, $index, 1);
                 if ($next === '(') {
-                    // Block method/static/nullsafe calls: $obj->func(), Class::func(), $obj?->func()
-                    // The identifier looks like an allowed function name but is actually a method —
-                    // the allowlist covers only direct (free) function calls.
-                    $prev = widgetopts_adjacent_significant_token($tokens, $index, -1);
+                    list($function_name, $name_start) = widgetopts_tokenized_function_name($tokens, $index);
+                    // The allowlist covers only direct (free) function calls.
+                    $prev = widgetopts_adjacent_significant_token($tokens, $name_start, -1);
                     $method_ops = [T_OBJECT_OPERATOR, T_DOUBLE_COLON];
                     if (defined('T_NULLSAFE_OBJECT_OPERATOR')) {
                         $method_ops[] = T_NULLSAFE_OBJECT_OPERATOR; // PHP 8.0+ (?->)
@@ -956,8 +998,12 @@ function widgetopts_validate_code_with_tokens($code, $allowed_functions)
                         $is_safe = false;
                         break;
                     }
-                    $function_name = strtolower($token_value);
-                    if (!in_array($function_name, array_map('strtolower', $allowed_functions))) {
+                    $function_name = strtolower(ltrim($function_name, '\\'));
+                    // Expressions are evaluated in the global namespace.
+                    if (strpos($function_name, 'namespace\\') === 0) {
+                        $function_name = substr($function_name, strlen('namespace\\'));
+                    }
+                    if (!in_array($function_name, $allowed_functions, true)) {
                         $is_safe = false;
                         break;
                     }
