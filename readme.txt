@@ -4,7 +4,7 @@ Tags: widget control, blocks, blocks visibility rules, gutenberg widgets, classi
 Requires at least: 5.6
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 4.2.7
+Stable tag: 4.2.8
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -195,6 +195,20 @@ Please report security bugs found in the source code of the Widget Options plugi
 14. Elementor Pagebuilder Integration
 
 == Changelog ==
+
+= 4.2.8 =
+
+* Fixed: Object attribute defaults for Divi compatibility
+* Fixed: Visibility warnings for missing terms and posts
+* Fixed: Restrict inline Display Logic edits and fix Elementor excerpts
+* Fixed: Fix Gutenberg block previews for memoized edit components
+* Fixed: Fix fatal error on readonly REST request parameters
+* Fixed: Feedzy RSS block fatal error with lazy loading
+* Fixed: PHP object injection in panels_data meta guards
+* Fixed: Keep mobile-only widgets in HTML and hide them with CSS
+* Improved: Protect legacy Display Logic during saves and previews
+* Improved: Guard inline display logic during REST block rendering
+* Added: Remind site admins to migrate inline Display Logic
 
 = 4.2.7 =
 
