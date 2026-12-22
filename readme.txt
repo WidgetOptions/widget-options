@@ -2,7 +2,7 @@
 Contributors: marketingfire
 Tags: widget control, blocks, blocks visibility rules, gutenberg widgets, classic widgets
 Requires at least: 5.6
-Tested up to: 7.0
+Tested up to: 7.2
 Requires PHP: 7.4
 Stable tag: 4.2.8
 License: GPLv2 or later
